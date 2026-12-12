@@ -10,7 +10,9 @@ import (
 	"syscall"
 
 	"github.com/fhielpos/k8s-isolator/internal/client"
+	"github.com/fhielpos/k8s-isolator/internal/config"
 	"github.com/fhielpos/k8s-isolator/internal/isolation"
+
 	"sigs.k8s.io/yaml"
 )
 
@@ -29,13 +31,13 @@ func main() {
 
 func run(ctx context.Context, file string) error {
 	data, err := os.ReadFile(file)
-
 	if err != nil {
 		return fmt.Errorf("read request: %w", err)
 	}
-	var req isolation.Request
-	if err := yaml.UnmarshalStrict(data, &req); err != nil { // Strict: typos like "selectr" fail
-		return fmt.Errorf("parse request: %w", err)
+
+	cfg, err := config.Parse(data)
+	if err != nil {
+		return err
 	}
 
 	c, err := client.NewClient()
@@ -43,15 +45,19 @@ func run(ctx context.Context, file string) error {
 		return fmt.Errorf("kubernetes client: %w", err)
 	}
 
-	res, err := isolation.Isolate(ctx, c, req)
-	if err != nil {
-		return err
+	for _, req := range cfg.Isolate {
+		res, err := isolation.Isolate(ctx, c, req)
+		if err != nil {
+			return fmt.Errorf("running isolation for request: %w", err)
+		}
+
+		out, err := yaml.Marshal(res)
+		if err != nil {
+			return fmt.Errorf("printing result: %w", err)
+		}
+
+		fmt.Print(string(out))
 	}
 
-	out, err := yaml.Marshal(res)
-	if err != nil {
-		return fmt.Errorf("print result: %w", err)
-	}
-	fmt.Print(string(out))
 	return nil
 }
