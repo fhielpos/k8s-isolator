@@ -74,10 +74,9 @@ func policyNames(pols []networkingv1.NetworkPolicy) string {
 // already existing ones
 // TODO: check already existing NetworkPolicies
 func planIsolation(req Request) []*networkingv1.NetworkPolicy {
-	name := NamePrefix + req.Name
 	return []*networkingv1.NetworkPolicy{
-		newNetworkPolicy(name, req.A, req.B),
-		newNetworkPolicy(name, req.B, req.A),
+		newNetworkPolicy(req.Name, req.A, req.B),
+		newNetworkPolicy(req.Name, req.B, req.A),
 	}
 }
 
@@ -88,9 +87,12 @@ func newNetworkPolicy(name string, source, target Workload) *networkingv1.Networ
 
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
+			Name:      NamePrefix + name,
 			Namespace: source.Namespace,
-			Labels:    map[string]string{ManagedByLabel: ManagedByLabelValue},
+			Labels: map[string]string{
+				ManagedByLabel:   ManagedByLabelValue,
+				IsolationIDLabel: name,
+			},
 		},
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{MatchLabels: source.Selector},

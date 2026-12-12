@@ -8,6 +8,7 @@ const (
 	NamePrefix          = "isolate-"
 	ManagedByLabel      = "app.kubernetes.io/managed-by"
 	ManagedByLabelValue = "k8s-isolator"
+	IsolationIDLabel    = "k8s-isolator.io/isolation-id"
 )
 
 type Request struct {
