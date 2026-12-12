@@ -88,7 +88,7 @@ func newNetworkPolicy(name string, source, target Workload) *networkingv1.Networ
 
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      NamePrefix + name,
+			Name:      name,
 			Namespace: source.Namespace,
 			Labels:    map[string]string{ManagedByLabel: ManagedByLabelValue},
 		},
