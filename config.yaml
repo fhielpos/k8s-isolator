@@ -1,0 +1,4 @@
+name: incident-123
+dryRun: false
+a: {namespace: lumen,  selector: {app: api}}
+b: {namespace: nettle, selector: {app: api}}

@@ -1,0 +1,145 @@
+package isolation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+)
+
+// temporal, will be evaluated at a later point
+var ErrExistingPolicy = errors.New("workload is already selected by a NetworkPolicy")
+
+// isolate blocks all traffic between Workloads A and B
+// by creating one NetworkPolicy per side in each namespace.
+// If DryRun is enabled, the NetworkPolicies are just printed to stdout
+func Isolate(ctx context.Context, c kubernetes.Interface, req Request) (Result, error) {
+	res := Result{Name: req.Name, DryRun: req.DryRun}
+
+	// Check both sides before creating anything: all or nothing.
+	for _, s := range []struct {
+		side string
+		w    Workload
+	}{{"a", req.A}, {"b", req.B}} {
+		existing, err := discoverNetworkPolicies(ctx, c, s.w)
+		if err != nil {
+			return res, fmt.Errorf("discover policies for %s: %w", s.side, err)
+		}
+		if len(existing) > 0 {
+			return res, fmt.Errorf("%w: %s is selected by %s", ErrExistingPolicy, s.side, policyNames(existing))
+		}
+	}
+
+	createOpts := metav1.CreateOptions{}
+	if req.DryRun {
+		createOpts.DryRun = []string{metav1.DryRunAll}
+	}
+
+	for _, netpol := range planIsolation(req) {
+		created, err := c.NetworkingV1().NetworkPolicies(netpol.Namespace).Create(ctx, netpol, createOpts)
+		if apierrors.IsAlreadyExists(err) {
+			continue
+		}
+		if err != nil {
+			return res, fmt.Errorf("creating NetworkPolicy %s/%s: %w", netpol.Namespace, netpol.Name, err)
+		}
+		res.Changes = append(res.Changes, Change{
+			Action:    ActionCreate,
+			Namespace: created.Namespace,
+			Name:      created.Name,
+			Policy:    created,
+		})
+	}
+	return res, nil
+}
+
+// policyNames formats the NetworkPolicy names as "namespace/name" for error messages
+// temporal, will go away in a future feature
+func policyNames(pols []networkingv1.NetworkPolicy) string {
+	names := make([]string, len(pols))
+	for i, p := range pols {
+		names[i] = p.Namespace + "/" + p.Name
+	}
+	return strings.Join(names, ", ")
+}
+
+// planIsolation returns the resulting NetworkPolicies after comparing any
+// already existing ones
+// TODO: check already existing NetworkPolicies
+func planIsolation(req Request) []*networkingv1.NetworkPolicy {
+	name := NamePrefix + req.Name
+	return []*networkingv1.NetworkPolicy{
+		newNetworkPolicy(name, req.A, req.B),
+		newNetworkPolicy(name, req.B, req.A),
+	}
+}
+
+// newNetworkPolicy returns a NetworkPolicy where every target is allowed except
+// the pods from `target`
+func newNetworkPolicy(name string, source, target Workload) *networkingv1.NetworkPolicy {
+	peers := peersExcept(target)
+
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      NamePrefix + name,
+			Namespace: source.Namespace,
+			Labels:    map[string]string{ManagedByLabel: ManagedByLabelValue},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: source.Selector},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: peers}},
+			Egress:      []networkingv1.NetworkPolicyEgressRule{{To: peers}},
+		},
+	}
+}
+
+// peersExcept returns NetworkPolicy peers that match every pod
+// except the pods from `target`
+// this function was scaffolded with AI for time saving
+func peersExcept(target Workload) []networkingv1.NetworkPolicyPeer {
+	peers := []networkingv1.NetworkPolicyPeer{
+		// Pods in every namespace except the target's.
+		{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      corev1.LabelMetadataName, // "kubernetes.io/metadata.name"
+					Operator: metav1.LabelSelectorOpNotIn,
+					Values:   []string{target.Namespace},
+				}},
+			},
+		},
+	}
+
+	// Pods in the target's namespace that are not the target.
+	// One peer per key; peers are OR'ed, so a pod is allowed if ANY of
+	// the target's labels doesn't match. Sorted so the output is stable.
+	keys := make([]string, 0, len(target.Selector))
+	for k := range target.Selector {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		peers = append(peers, networkingv1.NetworkPolicyPeer{
+			NamespaceSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{corev1.LabelMetadataName: target.Namespace},
+			},
+			PodSelector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      k,
+					Operator: metav1.LabelSelectorOpNotIn,
+					Values:   []string{target.Selector[k]},
+				}},
+			},
+		})
+	}
+	return peers
+}

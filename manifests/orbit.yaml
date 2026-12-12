@@ -1,0 +1,130 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orbit
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: orbit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      containers:
+      - name: api
+        image: hashicorp/http-echo:1.0.0
+        resources:
+          requests: {cpu: 5m, memory: 16Mi, ephemeral-storage: 5Mi}
+          limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 10Mi}
+        args: ["-text=hello from orbit", "-listen=:5678"]
+        ports:
+        - containerPort: 5678
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: orbit
+spec:
+  selector: {app: api}
+  ports:
+  - port: 80
+    targetPort: 5678
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay
+  namespace: orbit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: relay}
+  template:
+    metadata:
+      labels: {app: relay}
+    spec:
+      containers:
+      - name: relay
+        image: curlimages/curl:8.11.1
+        resources:
+          requests: {cpu: 5m, memory: 16Mi, ephemeral-storage: 5Mi}
+          limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 10Mi}
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          while true; do
+            for t in lumen quarry nettle; do
+              if out=$(curl -s -m 2 http://api.$t.svc.cluster.local); then
+                echo "$(date +%T) orbit/relay -> $t OK: $out"
+              else
+                echo "$(date +%T) orbit/relay -> $t FAIL"
+              fi
+            done
+            sleep 5
+          done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scout
+  namespace: orbit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: scout}
+  template:
+    metadata:
+      labels: {app: scout}
+    spec:
+      containers:
+      - name: scout
+        image: curlimages/curl:8.11.1
+        resources:
+          requests: {cpu: 5m, memory: 16Mi, ephemeral-storage: 5Mi}
+          limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 10Mi}
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          while true; do
+            for t in lumen quarry nettle; do
+              if out=$(curl -s -m 2 http://api.$t.svc.cluster.local); then
+                echo "$(date +%T) orbit/scout -> $t OK: $out"
+              else
+                echo "$(date +%T) orbit/scout -> $t FAIL"
+              fi
+            done
+            sleep 5
+          done
+---
+# relay may only talk to lumen and quarry (plus DNS); everything else egress is denied
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay-egress
+  namespace: orbit
+spec:
+  podSelector:
+    matchLabels: {app: relay}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector:
+        matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [lumen, quarry]
+  - to:
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: kube-system}
+      podSelector:
+        matchLabels: {k8s-app: kube-dns}
+    ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}
