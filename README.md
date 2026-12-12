@@ -10,9 +10,12 @@ Will use Kind with the default CNI, meaning I will mostly focus in using the van
 
 ### Isolator
 
-Isolator will first check both of the affected namespaces and look for NetworkPolicies, if there aren't any, we will create the necessary isolating NetworkPolicies. A compl
+Isolator will first check both of the affected namespaces and look for NetworkPolicies, if there aren't any, we will create the necessary isolating NetworkPolicies.
 
 In a next feature, we will look for already existing policies and patch them, only if an `Enforce` flag is set. This is a dangerous feature since the policies could be owned by an external resource such as a Helm release or Flux / Argo.
+
+**Limitations**:
+* The current approach also blocks any traffic from outside the cluster.
 
 ### Hardener
 
