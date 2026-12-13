@@ -18,14 +18,14 @@ import (
 )
 
 func main() {
-	config := flag.String("f", "/Users/franco/github/k8s-isolator/config.yaml", "isolation request file (YAML)")
+	configFile := flag.String("f", "config.yaml", "config file (YAML)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, *config); err != nil {
-		slog.Error("isolate", "err", err)
+	if err := run(ctx, *configFile); err != nil {
+		slog.Error("run failed", "err", err)
 		os.Exit(1)
 	}
 }
@@ -33,7 +33,7 @@ func main() {
 func run(ctx context.Context, file string) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("read request: %w", err)
+		return fmt.Errorf("reading config: %w", err)
 	}
 
 	cfg, err := config.Parse(data)
@@ -43,13 +43,14 @@ func run(ctx context.Context, file string) error {
 
 	c, err := client.NewClient()
 	if err != nil {
-		return fmt.Errorf("kubernetes client: %w", err)
+		return fmt.Errorf("creating kubernetes client: %w", err)
 	}
 
 	for _, req := range cfg.Isolate {
 		res, err := isolation.Isolate(ctx, c, req)
 		if err != nil {
-			return fmt.Errorf("running isolation for request: %w", err)
+			slog.Error("isolation failed", "name", req.Name, "err", err)
+			continue
 		}
 
 		out, err := yaml.Marshal(res)
@@ -77,6 +78,18 @@ func run(ctx context.Context, file string) error {
 		fmt.Println("---")
 		fmt.Print(string(out))
 	}
+
+	res, err := isolation.Prune(ctx, c, cfg.Isolate)
+	if err != nil {
+		return fmt.Errorf("pruning: %w", err)
+	}
+
+	out, err := yaml.Marshal(res)
+	if err != nil {
+		return fmt.Errorf("printing result: %w", err)
+	}
+
+	fmt.Print(string(out))
 
 	return nil
 }
