@@ -1,0 +1,139 @@
+package isolation
+
+import (
+	"maps"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+)
+
+func TestPeersExcept(t *testing.T) {
+	tests := []struct {
+		name      string
+		target    Workload
+		namespace string
+		podLabels map[string]string
+		want      bool
+	}{
+		{
+			name:      "target pod is blocked",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web"}},
+			namespace: "default",
+			podLabels: map[string]string{"app": "web"},
+			want:      false,
+		},
+		{
+			name:      "target pod with extra labels is blocked",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web"}},
+			namespace: "default",
+			podLabels: map[string]string{"app": "web", "foo": "bar"},
+			want:      false,
+		},
+		{
+			name:      "target pod with multiple labels is blocked",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web", "role": "control-plane", "version": "v2"}},
+			namespace: "default",
+			podLabels: map[string]string{"app": "web", "role": "control-plane", "version": "v2"},
+			want:      false,
+		},
+		{
+			name:      "pod with partial match is allowed",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web", "role": "control-plane", "version": "v2"}},
+			namespace: "default",
+			podLabels: map[string]string{"app": "web", "role": "worker", "version": "v2"},
+			want:      true,
+		},
+		{
+			name:      "other pod in target namespace is allowed",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web"}},
+			namespace: "default",
+			podLabels: map[string]string{"app": "shop"},
+			want:      true,
+		},
+		{
+			name:      "pod without labels is allowed",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "web"}},
+			namespace: "default",
+			podLabels: map[string]string{},
+			want:      true,
+		},
+		{
+			name:      "pod with matching selector in another namespace is allowed",
+			target:    Workload{Namespace: "default", Selector: map[string]string{"app": "api"}},
+			namespace: "shop",
+			podLabels: map[string]string{"app": "api"},
+			want:      true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			peers := peersExcept(tc.target)
+			got := matchesAnyPeers(t, peers, tc.namespace, tc.podLabels)
+			if got != tc.want {
+				t.Errorf("pod %v in %q: allowed = %v, want %v", tc.podLabels, tc.namespace, got, tc.want)
+			}
+		})
+	}
+}
+
+// matchesAnyPeers reports if a pod is allowed by the peers
+func matchesAnyPeers(t *testing.T, peers []networkingv1.NetworkPolicyPeer, namespace string, podLabels map[string]string) bool {
+	t.Helper()
+
+	nsLabels := labels.Set{corev1.LabelMetadataName: namespace}
+	for _, p := range peers {
+		if p.NamespaceSelector == nil {
+			// peersExcept always sets NamespaceSelector
+			t.Fatalf("peer doesn't have NamespaceSelector set: %+v", p)
+		}
+		if selectorMatches(t, p.NamespaceSelector, nsLabels) && selectorMatches(t, p.PodSelector, labels.Set(podLabels)) {
+			return true
+		}
+	}
+	return false
+}
+
+// selectorMatches checks wether a selector matches our probe
+func selectorMatches(t *testing.T, s *metav1.LabelSelector, set labels.Set) bool {
+	t.Helper()
+
+	// no selector means match everything in a peer; LabelSelectorAsSelector would return the opposite
+	if s == nil {
+		return true
+	}
+	sel, err := metav1.LabelSelectorAsSelector(s)
+	if err != nil {
+		t.Fatalf("invalid selector %+v: %v", s, err)
+	}
+
+	return sel.Matches(set)
+}
+
+func TestNewNetworkPolicy(t *testing.T) {
+	source := Workload{Namespace: "default", Selector: map[string]string{"app": "gateway"}}
+	target := Workload{Namespace: "shop", Selector: map[string]string{"app": "api"}}
+	const name = "incident-123"
+
+	np := newNetworkPolicy(name, source, target)
+
+	if np.Name != NamePrefix+name {
+		t.Errorf("invalid NetworkPolicy name: %q, want: %q", np.Name, NamePrefix+name)
+	}
+	if np.Namespace != source.Namespace {
+		t.Errorf("invalid NetworkPolicy namespace: %q, want: %q", np.Namespace, source.Namespace)
+	}
+	if np.Labels[ManagedByLabel] != ManagedByLabelValue {
+		t.Errorf("invalid managed-by label: %q, want: %q", np.Labels[ManagedByLabel], ManagedByLabelValue)
+	}
+	if np.Labels[IsolationIDLabel] != name {
+		t.Errorf("invalid isolation ID label: %q, want: %q", np.Labels[IsolationIDLabel], name)
+	}
+	if !maps.Equal(np.Spec.PodSelector.MatchLabels, source.Selector) {
+		t.Errorf("invalid podSelector: %v, want: %v", np.Spec.PodSelector.MatchLabels, source.Selector)
+	}
+
+}
