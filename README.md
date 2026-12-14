@@ -23,12 +23,17 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 
 ### Isolator
 
-Isolator will first check both of the affected namespaces and look for NetworkPolicies. If there aren't any, it will create the necessary isolating NetworkPolicies.
+Isolator will first check both of the affected namespaces and look for NetworkPolicies not managed by the controller that target the configured workloads. If there aren't any, it will create the necessary isolating NetworkPolicies in both namespaces.
+
+NetworkPolicies are created first; then Prune deletes every controller-managed policy that is no longer part of the config.
 
 In a next feature, we will look for already existing policies and patch them, only if an `Enforce` flag is set. This is a dangerous feature since the policies could be owned by an external resource such as a Helm release or Flux / Argo.
 
 **Limitations**:
 * The current approach also blocks traffic leaving or entering the cluster, such as egress to the internet and ingress from nodes or load balancers.
+* Prune has no `dryRun` mode: removing an entry from the config deletes its policies on the next run.
+* Two entries selecting the same pods combine as a union, since NetworkPolicies are additive: each one allows the peer the other blocks. Isolation still holds through the peer side policy, but only as long as both sides are enforced.
+* Editing an entry selector while keeping its name and namespaces doesn't update the existing NetworkPolicy, since `Create` returns `AlreadyExists`.
 
 ### Hardener
 
@@ -66,7 +71,7 @@ Values that will be applied for `resources`:
 
 Undo isn't developed yet, but the idea is the following: the current state is stored inside a `previous-state` annotation. This annotation is then used by the controller to revert the changes it has done. The implementation is similar to Harden: iterate over the previous state and apply those values instead.
 
-The annotation will be written before `Update` is called, and only if it doesn't exist already, so the Harden itself doesn't overwrite the original state.
+The annotation will be written before `Update` is called, and only if it doesn't exist already, so running Harden again doesn't overwrite the original state.
 
 ## Deploy
 
@@ -92,7 +97,7 @@ The controller reads a config file with the following format:
 ```yaml
 isolate:
   - name: isolation-name
-    dryRun: true # The API server validates the NetworkPolicies without saving them, and the result is printed
+    dryRun: true # The API server validates the NetworkPolicies without saving them, and the result is printed. Has no effect when deleting an entry.
     a:
       namespace: workload-a-namespace
       selector:

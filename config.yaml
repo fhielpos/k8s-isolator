@@ -19,6 +19,16 @@ isolate:
     namespace: quarry
     selector:
       app: miner
+- name: incident-345
+  dryRun: false
+  a:
+    namespace: lumen
+    selector:
+      app: courier
+  b:
+    namespace: orbit
+    selector:
+      app: api
 harden:
 - name: harden-lumen-api
   dryRun: true

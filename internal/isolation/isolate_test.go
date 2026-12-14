@@ -6,8 +6,13 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestPeersExcept(t *testing.T) {
@@ -118,10 +123,10 @@ func TestNewNetworkPolicy(t *testing.T) {
 	target := Workload{Namespace: "shop", Selector: map[string]string{"app": "api"}}
 	const name = "incident-123"
 
-	np := newNetworkPolicy(name, source, target)
+	np := newNetworkPolicy(name, "a", source, target)
 
-	if np.Name != NamePrefix+name {
-		t.Errorf("invalid NetworkPolicy name: %q, want: %q", np.Name, NamePrefix+name)
+	if np.Name != NamePrefix+name+"-a" {
+		t.Errorf("invalid NetworkPolicy name: %q, want: %q", np.Name, NamePrefix+name+"-a")
 	}
 	if np.Namespace != source.Namespace {
 		t.Errorf("invalid NetworkPolicy namespace: %q, want: %q", np.Namespace, source.Namespace)
@@ -136,4 +141,138 @@ func TestNewNetworkPolicy(t *testing.T) {
 		t.Errorf("invalid podSelector: %v, want: %v", np.Spec.PodSelector.MatchLabels, source.Selector)
 	}
 
+}
+
+func TestPrune(t *testing.T) {
+
+	const (
+		removedIncidentName          = "incident-123"
+		keptIncidentName             = "incident-345"
+		defaultNamespace             = "default"
+		shopNamespace                = "shop"
+		apiNamespace                 = "api"
+		userCreatedNetworkPolicyName = "my-custom-networkpolicy"
+	)
+
+	var (
+		managedLabel       = map[string]string{ManagedByLabel: ManagedByLabelValue}
+		defaultAPIWorkload = Workload{Namespace: defaultNamespace, Selector: map[string]string{"app": "api"}}
+		apiGatewayWorkload = Workload{Namespace: apiNamespace, Selector: map[string]string{"app": "gateway"}}
+	)
+
+	tests := []struct {
+		name        string
+		existing    []runtime.Object
+		reqs        []Request
+		wantDeleted []types.NamespacedName
+		wantKept    []types.NamespacedName
+	}{
+		{
+			name: "existing user created NetworkPolicy is kept while removed entry is deleted",
+			existing: []runtime.Object{
+				createNetworkPolicy(defaultNamespace, NamePrefix+removedIncidentName+"-a", managedLabel),
+				createNetworkPolicy(defaultNamespace, userCreatedNetworkPolicyName, nil),
+				createNetworkPolicy(apiNamespace, NamePrefix+keptIncidentName+"-b", managedLabel),
+			},
+			reqs: []Request{{
+				Name: keptIncidentName,
+				A:    defaultAPIWorkload,
+				B:    apiGatewayWorkload,
+			}},
+			wantDeleted: []types.NamespacedName{
+				{
+					Namespace: defaultNamespace,
+					Name:      NamePrefix + removedIncidentName + "-a",
+				}},
+			wantKept: []types.NamespacedName{
+				{
+					Namespace: apiNamespace,
+					Name:      NamePrefix + keptIncidentName + "-b",
+				},
+				{
+					Namespace: defaultNamespace,
+					Name:      userCreatedNetworkPolicyName,
+				}},
+		},
+		{
+			name: "empty config deletes every managed NetworkPolicy and keeps user created ones",
+			existing: []runtime.Object{
+				createNetworkPolicy(defaultNamespace, NamePrefix+keptIncidentName+"-a", managedLabel),
+				createNetworkPolicy(apiNamespace, NamePrefix+keptIncidentName+"-b", managedLabel),
+				createNetworkPolicy(defaultNamespace, userCreatedNetworkPolicyName, nil),
+			},
+			reqs: nil,
+			wantDeleted: []types.NamespacedName{
+				{
+					Namespace: defaultNamespace,
+					Name:      NamePrefix + keptIncidentName + "-a",
+				},
+				{
+					Namespace: apiNamespace,
+					Name:      NamePrefix + keptIncidentName + "-b",
+				}},
+			wantKept: []types.NamespacedName{
+				{
+					Namespace: defaultNamespace,
+					Name:      userCreatedNetworkPolicyName,
+				}},
+		},
+		{
+			// Same entry name, but B moved from shop to api: the policy left in shop must go.
+			name: "entry moved to another namespace deletes the old NetworkPolicy",
+			existing: []runtime.Object{
+				createNetworkPolicy(defaultNamespace, NamePrefix+keptIncidentName+"-a", managedLabel),
+				createNetworkPolicy(shopNamespace, NamePrefix+keptIncidentName+"-b", managedLabel),
+			},
+			reqs: []Request{{
+				Name: keptIncidentName,
+				A:    defaultAPIWorkload,
+				B:    apiGatewayWorkload,
+			}},
+			wantDeleted: []types.NamespacedName{
+				{
+					Namespace: shopNamespace,
+					Name:      NamePrefix + keptIncidentName + "-b",
+				}},
+			wantKept: []types.NamespacedName{
+				{
+					Namespace: defaultNamespace,
+					Name:      NamePrefix + keptIncidentName + "-a",
+				}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fake.NewClientset(tc.existing...)
+
+			if _, err := Prune(t.Context(), c, tc.reqs); err != nil {
+				t.Fatalf("Prune() error = %v", err)
+			}
+
+			for _, nn := range tc.wantKept {
+				_, err := c.NetworkingV1().NetworkPolicies(nn.Namespace).Get(t.Context(), nn.Name, metav1.GetOptions{})
+				if err != nil {
+					t.Errorf("%s: want kept, got error: %v", nn, err)
+				}
+			}
+			for _, nn := range tc.wantDeleted {
+				_, err := c.NetworkingV1().NetworkPolicies(nn.Namespace).Get(t.Context(), nn.Name, metav1.GetOptions{})
+				if !apierrors.IsNotFound(err) {
+					t.Errorf("%s: want deleted, got error: %v", nn, err)
+				}
+			}
+		})
+	}
+
+}
+
+func createNetworkPolicy(namespace, name string, lbls map[string]string) *networkingv1.NetworkPolicy {
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+			Labels:    lbls,
+		},
+	}
 }
