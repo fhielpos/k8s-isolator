@@ -1,0 +1,7 @@
+apiVersion: v2
+name: k8s-isolator
+description: Isolates workloads with NetworkPolicies and hardens Deployments
+type: application
+
+version: 0.1.0
+appVersion: latest

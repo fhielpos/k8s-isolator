@@ -1,0 +1,46 @@
+# Test values for demo porpuses
+config:
+  isolate:
+  - name: incident-141226
+    dryRun: false
+    a:
+      namespace: lumen
+      selector:
+        app: api
+    b:
+      namespace: nettle
+      selector:
+        app: api
+  - name: miner-restriction
+    dryRun: true
+    a:
+      namespace: orbit
+      selector:
+        app: api
+    b:
+      namespace: quarry
+      selector:
+        app: miner
+  - name: incident-140926
+    dryRun: false
+    a:
+      namespace: lumen
+      selector:
+        app: courier
+    b:
+      namespace: orbit
+      selector:
+        app: api
+  harden:
+  - name: harden-lumen-api
+    dryRun: true
+    target:
+      namespace: lumen
+      kind: Deployment
+      name: api
+  - name: harden-quarry-ledger
+    dryRun: true
+    target:
+      namespace: quarry
+      kind: Deployment
+      name: ledger
