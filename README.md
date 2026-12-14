@@ -1,25 +1,72 @@
 # k8s-isolator
 
+## What this controller does
+
+`k8s-isolator` is a small Kubernetes controller that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows users to harden Deployments by adding missing `securityContext` fields to both the pod and its containers, as well as adding missing `requests` and `limits`.
+
+**Note:** Modifying the `securityContext` of a Deployment's pod template rotates its pods, and some fields, such as `runAsNonRoot` or `readOnlyRootFilesystem`, can prevent new pods from starting.
+
 ## Starting point
 
 I will try to keep this as basic as possible and only use `client-go` instead of `kubebuilder` or other frameworks.
 
-Will use Kind with the default CNI, meaning I will mostly focus in using the vanilla NetworkPolicies. This brings some limitations since NetworkPolicies can only `Allow` traffic and not directly `Deny` it.
+I will use kind with the default CNI, meaning I will mostly focus on using the vanilla NetworkPolicies. This brings some limitations since NetworkPolicies can only `Allow` traffic and not directly `Deny` it.
 
 ## Design
 
+### Decisions
+
+* Workloads will be defined in a config file, following a declarative approach. The controller will then reconcile the actual state and apply the desired state.
+* Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
+* `Resources` that have been already set by a user can be overwritten by specifying it in the config.
+* Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
+
 ### Isolator
 
-Isolator will first check both of the affected namespaces and look for NetworkPolicies, if there aren't any, we will create the necessary isolating NetworkPolicies.
+Isolator will first check both of the affected namespaces and look for NetworkPolicies. If there aren't any, it will create the necessary isolating NetworkPolicies.
 
 In a next feature, we will look for already existing policies and patch them, only if an `Enforce` flag is set. This is a dangerous feature since the policies could be owned by an external resource such as a Helm release or Flux / Argo.
 
 **Limitations**:
-* The current approach also blocks any traffic from outside the cluster.
+* The current approach also blocks traffic leaving or entering the cluster, such as egress to the internet and ingress from nodes or load balancers.
 
 ### Hardener
 
-Not planned / designed yet
+Hardener will iterate over a Deployment's pod template and container `securityContext`, setting the fields that are not explicitly set to hardened defaults: `seccompProfile`, `allowPrivilegeEscalation`, `capabilities.drop`, `runAsNonRoot` and `readOnlyRootFilesystem`. It will also update the containers' `requests` and `limits` if they are not set, or if they don't match the values set in the config.
+
+Values that will be applied for `securityContext`:
+
+| Field | Value | Except |
+|---|---|---|
+| `seccompProfile.type` | `RuntimeDefault` | Already set |
+| `allowPrivilegeEscalation` | `false` | Already set OR the container has `privileged: true` OR capabilities add `SYS_ADMIN` or `CAP_SYS_ADMIN` |
+| `capabilities.drop` | `ALL` | Something is already dropped |
+| `runAsNonRoot` | `true` | Already set on the container or the pod |
+| `readOnlyRootFilesystem` | `true` | Already set |
+
+Values that will be applied for `resources`:
+
+**Defaults:**
+
+| Field | Value | Except |
+|---|---|---|
+| `requests.cpu` | `50m` | Already set |
+| `requests.memory` | `64Mi` | Already set |
+| `limits.memory` | `128Mi` | Already set OR the existing request is higher than `128Mi`, since the API rejects a request higher than the limit |
+| `limits.cpu` | Not set | CPU limits can cause throttling, so it has been excluded |
+
+**Limitations**:
+* Only Deployments are currently supported.
+* Patching the Deployment pod template spec will rotate pods.
+* Some `securityContext` fields can prevent new pods from starting.
+* CPU limits are not set since it can cause latency because of CPU throttling.
+* Default values may not be suitable for all workloads.
+
+#### Undo
+
+Undo isn't developed yet, but the idea is the following: the current state is stored inside a `previous-state` annotation. This annotation is then used by the controller to revert the changes it has done. The implementation is similar to Harden: iterate over the previous state and apply those values instead.
+
+The annotation will be written before `Update` is called, and only if it doesn't exist already, so the Harden itself doesn't overwrite the original state.
 
 ## Deploy
 
@@ -27,7 +74,7 @@ Not planned / designed yet
 
 ```bash
 # Create cluster
-kind create cluster --name tyk-isolator
+kind create cluster --name tyk
 # Apply test workloads
 kubectl apply -f manifests/
 ```
@@ -40,25 +87,40 @@ TODO: Helm chart
 
 ### Config
 
-The operator reads a config file with the following format:
+The controller reads a config file with the following format:
 
 ```yaml
 isolate:
   - name: isolation-name
-    dryRun: true # The controller will only print the NetworkPolicies manifest on it's logs instead of applying
-    enforce: true # TODO: The controller will modify any existing NetworkPolicies not owned by itself
+    dryRun: true # The API server validates the NetworkPolicies without saving them, and the result is printed
     a:
-        namespace: workload-a-namespace
-        selector:
-            app: foo
+      namespace: workload-a-namespace
+      selector:
+        app: foo
     b:
-        namespace: workload-b-namespace
-        selector:
-            app: bar
+      namespace: workload-b-namespace
+      selector:
+        app: bar
+harden:
+  - name: shop
+    dryRun: true # The API server validates the changes without saving them, and the result is printed
+    target:
+      name: shop-deployment
+      kind: Deployment
+      namespace: shop
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}  # Overrides the controller's defaults
+      limits: {memory: 256Mi}
 ```
 
 ### Run
 
 ```bash
-go run cmd/isolator/main.go
+go run ./cmd/isolator -f config.yaml
+```
+
+## Tests
+
+```bash
+go test ./... -v
 ```

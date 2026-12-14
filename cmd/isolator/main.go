@@ -11,6 +11,7 @@ import (
 
 	"github.com/fhielpos/k8s-isolator/internal/client"
 	"github.com/fhielpos/k8s-isolator/internal/config"
+	"github.com/fhielpos/k8s-isolator/internal/hardening"
 	"github.com/fhielpos/k8s-isolator/internal/isolation"
 
 	"sigs.k8s.io/yaml"
@@ -56,6 +57,24 @@ func run(ctx context.Context, file string) error {
 			return fmt.Errorf("printing result: %w", err)
 		}
 
+		fmt.Println("---")
+		fmt.Print(string(out))
+	}
+
+	// A failing entry is logged and skipped so it doesn't block the others.
+	for _, req := range cfg.Harden {
+		res, err := hardening.Harden(ctx, c, req)
+		if err != nil {
+			slog.Error("hardening failed", "name", req.Name, "err", err)
+			continue
+		}
+
+		out, err := yaml.Marshal(res)
+		if err != nil {
+			return fmt.Errorf("printing result: %w", err)
+		}
+
+		fmt.Println("---")
 		fmt.Print(string(out))
 	}
 
