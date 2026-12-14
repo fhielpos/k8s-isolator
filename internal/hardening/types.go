@@ -1,9 +1,19 @@
 package hardening
 
+import corev1 "k8s.io/api/core/v1"
+
+const (
+	DefaultCPURequest    = "50m"
+	DefaultMemoryRequest = "64Mi"
+	DefaultMemoryLimit   = "128Mi"
+)
+
 type Request struct {
 	Name   string `json:"name"`
 	DryRun bool   `json:"dryRun"`
 	Target Target `json:"target"`
+	// Resources overrides the default requests/limits. nil means use the defaults.
+	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 }
 
 type Target struct {

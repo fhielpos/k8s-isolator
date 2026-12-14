@@ -31,7 +31,7 @@ In a next feature, we will look for already existing policies and patch them, on
 
 ### Hardener
 
-Hardener will iterate over a Deployment's pod template and container `securityContext`, setting the fields that are not explicitly set to hardened defaults: `seccompProfile`, `allowPrivilegeEscalation`, `capabilities.drop`, `runAsNonRoot` and `readOnlyRootFilesystem`.
+Hardener will iterate over a Deployment's pod template and container `securityContext`, setting the fields that are not explicitly set to hardened defaults: `seccompProfile`, `allowPrivilegeEscalation`, `capabilities.drop`, `runAsNonRoot` and `readOnlyRootFilesystem`. It will also update the Pod's `Requests` and `Limits` if they are not set or they don't match the values set by the config.
 
 **Limitations**:
 * Patching the Deployment pod template spec will rotate pods.
@@ -77,6 +77,9 @@ harden:
       name: shop-deployment
       kind: Deployment
       namespace: shop
+    resources:
+        requests: {cpu: 50m, memory: 64Mi}  # Controller defaults
+        limits: {memory: 128Mi}             # Controller defaults
 ```
 
 ### Run
