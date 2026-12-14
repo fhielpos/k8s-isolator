@@ -19,3 +19,10 @@ isolate:
     namespace: quarry
     selector:
       app: miner
+harden:
+- name: harden-lumen-api
+  dryRun: true
+  target:
+    namespace: lumen
+    kind: Deployment
+    name: api

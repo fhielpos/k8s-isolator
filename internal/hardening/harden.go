@@ -1,0 +1,141 @@
+package hardening
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
+)
+
+// Harden sets hardened securityContext fields on a target's Deployment.
+// Fields that are already set are left unchanged and recorded as kept.
+func Harden(ctx context.Context, c kubernetes.Interface, req Request) (Result, error) {
+	res := Result{Name: req.Name, DryRun: req.DryRun}
+
+	// Validate target Kind since only Deployment is supported for now
+	if req.Target.Kind != "Deployment" {
+		return res, fmt.Errorf("target kind %q is not supported yet, please use Deployment", req.Target.Kind)
+	}
+
+	orig, err := c.AppsV1().Deployments(req.Target.Namespace).Get(ctx, req.Target.Name, metav1.GetOptions{})
+	if err != nil {
+		return res, fmt.Errorf("getting Deployment %s/%s: %w", req.Target.Namespace, req.Target.Name, err)
+	}
+
+	hardened := orig.DeepCopy()
+	spec := &hardened.Spec.Template.Spec
+
+	res.Changes = append(res.Changes, hardenPod(spec)...)
+	res.Changes = append(res.Changes, hardenContainers(spec.InitContainers, spec.SecurityContext)...)
+	res.Changes = append(res.Changes, hardenContainers(spec.Containers, spec.SecurityContext)...)
+
+	// Nothing to set: skip the update so we don't write (or roll out) for no reason.
+	if !hasSet(res.Changes) {
+		return res, nil
+	}
+
+	updateOpts := metav1.UpdateOptions{}
+	if req.DryRun {
+		updateOpts.DryRun = []string{metav1.DryRunAll}
+	}
+
+	if _, err := c.AppsV1().Deployments(hardened.Namespace).Update(ctx, hardened, updateOpts); err != nil {
+		return res, fmt.Errorf("updating Deployment %s/%s: %w", hardened.Namespace, hardened.Name, err)
+	}
+
+	return res, nil
+}
+
+// hardenPod fills unset pod-level securityContext fields
+func hardenPod(spec *corev1.PodSpec) []Change {
+	var changes []Change
+
+	if spec.SecurityContext == nil {
+		spec.SecurityContext = &corev1.PodSecurityContext{}
+	}
+	sc := spec.SecurityContext
+
+	if sc.SeccompProfile == nil {
+		sc.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}
+		changes = append(changes, Change{Field: "seccompProfile", Action: ActionSet, Value: string(corev1.SeccompProfileTypeRuntimeDefault)})
+	} else {
+		changes = append(changes, Change{Field: "seccompProfile", Action: ActionKeep, Value: string(sc.SeccompProfile.Type)})
+	}
+
+	return changes
+}
+
+// hardenContainers fills unset securityContext fields on every container.
+// cs shares its backing array with the Deployment, so &cs[i] edits it in place.
+// pod is the pod-level securityContext, needed for fields containers inherit.
+func hardenContainers(cs []corev1.Container, pod *corev1.PodSecurityContext) []Change {
+	var changes []Change
+
+	for i := range cs {
+		ctr := &cs[i]
+
+		if ctr.SecurityContext == nil {
+			ctr.SecurityContext = &corev1.SecurityContext{}
+		}
+		sc := ctr.SecurityContext
+
+		// allowPrivilegeEscalation: false is rejected by the API when the
+		// container is privileged, so skip it in that case.
+		switch {
+		case sc.AllowPrivilegeEscalation != nil:
+			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionKeep, Value: fmt.Sprint(*sc.AllowPrivilegeEscalation)})
+		case sc.Privileged != nil && *sc.Privileged:
+			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionSkip, Value: "container is privileged"})
+		default:
+			sc.AllowPrivilegeEscalation = ptr.To(false)
+			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionSet, Value: "false"})
+		}
+
+		// capabilities.drop: only set when nothing is dropped yet. Any
+		// capabilities the user added are kept.
+		if sc.Capabilities == nil {
+			sc.Capabilities = &corev1.Capabilities{}
+		}
+		if len(sc.Capabilities.Drop) > 0 {
+			changes = append(changes, Change{Container: ctr.Name, Field: "capabilities.drop", Action: ActionKeep, Value: fmt.Sprint(sc.Capabilities.Drop)})
+		} else {
+			sc.Capabilities.Drop = []corev1.Capability{"ALL"}
+			changes = append(changes, Change{Container: ctr.Name, Field: "capabilities.drop", Action: ActionSet, Value: "[ALL]"})
+		}
+
+		// runAsNonRoot: a container inherits the pod-level value, so a value
+		// set on the pod counts as set too and must not be overridden.
+		switch {
+		case sc.RunAsNonRoot != nil:
+			changes = append(changes, Change{Container: ctr.Name, Field: "runAsNonRoot", Action: ActionKeep, Value: fmt.Sprint(*sc.RunAsNonRoot)})
+		case pod.RunAsNonRoot != nil:
+			changes = append(changes, Change{Container: ctr.Name, Field: "runAsNonRoot", Action: ActionKeep, Value: fmt.Sprintf("%t (from pod)", *pod.RunAsNonRoot)})
+		default:
+			sc.RunAsNonRoot = ptr.To(true)
+			changes = append(changes, Change{Container: ctr.Name, Field: "runAsNonRoot", Action: ActionSet, Value: "true"})
+		}
+
+		// readOnlyRootFilesystem only exists at container level.
+		if sc.ReadOnlyRootFilesystem != nil {
+			changes = append(changes, Change{Container: ctr.Name, Field: "readOnlyRootFilesystem", Action: ActionKeep, Value: fmt.Sprint(*sc.ReadOnlyRootFilesystem)})
+		} else {
+			sc.ReadOnlyRootFilesystem = ptr.To(true)
+			changes = append(changes, Change{Container: ctr.Name, Field: "readOnlyRootFilesystem", Action: ActionSet, Value: "true"})
+		}
+	}
+
+	return changes
+}
+
+// hasSet reports whether any change actually sets a field
+func hasSet(changes []Change) bool {
+	for _, ch := range changes {
+		if ch.Action == ActionSet {
+			return true
+		}
+	}
+	return false
+}
