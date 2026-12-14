@@ -18,6 +18,7 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 
 * Workloads will be defined in a config file, following a declarative approach. The controller will then reconcile the actual state and apply the desired state.
 * Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
+* `Resources` that have been already set by an user can be overwritten by specificing it in the config.
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
 
 ### Isolator
