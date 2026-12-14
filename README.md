@@ -112,3 +112,9 @@ harden:
 ```bash
 go run ./cmd/isolator -f config.yaml
 ```
+
+## Tests
+
+```bash
+go test ./... -v
+```
