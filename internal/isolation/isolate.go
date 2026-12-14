@@ -76,19 +76,19 @@ func policyNames(pols []networkingv1.NetworkPolicy) string {
 // TODO: check already existing NetworkPolicies
 func planIsolation(req Request) []*networkingv1.NetworkPolicy {
 	return []*networkingv1.NetworkPolicy{
-		newNetworkPolicy(req.Name, req.A, req.B),
-		newNetworkPolicy(req.Name, req.B, req.A),
+		newNetworkPolicy(req.Name, "a", req.A, req.B),
+		newNetworkPolicy(req.Name, "b", req.B, req.A),
 	}
 }
 
 // newNetworkPolicy returns a NetworkPolicy where every target is allowed except
 // the pods from `target`
-func newNetworkPolicy(name string, source, target Workload) *networkingv1.NetworkPolicy {
+func newNetworkPolicy(name, side string, source, target Workload) *networkingv1.NetworkPolicy {
 	peers := peersExcept(target)
 
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      NamePrefix + name,
+			Name:      NamePrefix + name + "-" + side,
 			Namespace: source.Namespace,
 			Labels: map[string]string{
 				ManagedByLabel:   ManagedByLabelValue,
@@ -147,6 +147,8 @@ func peersExcept(target Workload) []networkingv1.NetworkPolicyPeer {
 	return peers
 }
 
+// Prune deletes the NetworkPolicies managed by the controller that no Request in
+// reqs would create. NetworkPolicies without the managed-by label are never touched.
 func Prune(ctx context.Context, c kubernetes.Interface, reqs []Request) (Result, error) {
 	var errs []error
 	res := Result{}
@@ -173,6 +175,10 @@ func Prune(ctx context.Context, c kubernetes.Interface, reqs []Request) (Result,
 		if _, exists := keep[key]; !exists {
 			// NetworkPolicy is no longer in the config, prune it
 			err := c.NetworkingV1().NetworkPolicies(np.Namespace).Delete(ctx, np.Name, metav1.DeleteOptions{})
+			if apierrors.IsNotFound(err) {
+				// NetworkPolicy has already been deleted, skip reporting it
+				continue
+			}
 			if err != nil {
 				// Don't exit, continue with the rest
 				errs = append(errs, fmt.Errorf("deleting NetworkPolicy %s: %w", key, err))
