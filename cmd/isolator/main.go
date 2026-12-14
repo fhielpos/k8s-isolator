@@ -89,6 +89,7 @@ func run(ctx context.Context, file string) error {
 		return fmt.Errorf("printing result: %w", err)
 	}
 
+	fmt.Println("---")
 	fmt.Print(string(out))
 
 	return nil

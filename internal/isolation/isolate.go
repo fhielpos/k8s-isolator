@@ -171,7 +171,7 @@ func Prune(ctx context.Context, c kubernetes.Interface, reqs []Request) (Result,
 		key := types.NamespacedName{Namespace: np.Namespace, Name: np.Name}
 
 		if _, exists := keep[key]; !exists {
-			// NetworkPolicy doesn't exist, prune it
+			// NetworkPolicy is no longer in the config, prune it
 			err := c.NetworkingV1().NetworkPolicies(np.Namespace).Delete(ctx, np.Name, metav1.DeleteOptions{})
 			if err != nil {
 				// Don't exit, continue with the rest
