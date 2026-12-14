@@ -16,7 +16,7 @@ import (
 // Harden sets hardened securityContext fields and resources on a target's Deployment.
 // Fields that are already set are left unchanged and recorded as kept.
 func Harden(ctx context.Context, c kubernetes.Interface, req Request) (Result, error) {
-	res := Result{Name: req.Name, DryRun: req.DryRun}
+	res := Result{Name: req.Name, DryRun: req.DryRun, Target: req.Target}
 
 	// Validate target Kind since only Deployment is supported for now
 	if req.Target.Kind != "Deployment" {

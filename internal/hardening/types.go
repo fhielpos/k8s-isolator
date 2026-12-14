@@ -25,6 +25,7 @@ type Target struct {
 type Result struct {
 	Name    string   `json:"name"`
 	DryRun  bool     `json:"dryRun"`
+	Target  Target   `json:"target"`
 	Changes []Change `json:"changes"`
 }
 
