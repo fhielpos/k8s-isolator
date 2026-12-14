@@ -97,12 +97,14 @@ func hardenContainers(cs []corev1.Container, pod *corev1.PodSecurityContext) []C
 		sc := ctr.SecurityContext
 
 		// allowPrivilegeEscalation: false is rejected by the API when the
-		// container is privileged, so skip it in that case.
+		// container is privileged or adds CAP_SYS_ADMIN, so skip it in those cases.
 		switch {
 		case sc.AllowPrivilegeEscalation != nil:
 			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionKeep, Value: fmt.Sprint(*sc.AllowPrivilegeEscalation)})
 		case sc.Privileged != nil && *sc.Privileged:
 			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionSkip, Value: "container is privileged"})
+		case addsSysAdmin(sc.Capabilities):
+			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionSkip, Value: "container adds SYS_ADMIN"})
 		default:
 			sc.AllowPrivilegeEscalation = ptr.To(false)
 			changes = append(changes, Change{Container: ctr.Name, Field: "allowPrivilegeEscalation", Action: ActionSet, Value: "false"})
@@ -216,6 +218,15 @@ func setValue(q, old resource.Quantity, replaced bool) string {
 		return fmt.Sprintf("%s (was %s)", q.String(), old.String())
 	}
 	return q.String()
+}
+
+// addsSysAdmin reports whether capabilities adds SYS_ADMIN. The API only rejects the
+// "CAP_SYS_ADMIN" spelling, but runtimes accept both, so check both.
+func addsSysAdmin(caps *corev1.Capabilities) bool {
+	if caps == nil {
+		return false
+	}
+	return slices.Contains(caps.Add, "CAP_SYS_ADMIN") || slices.Contains(caps.Add, "SYS_ADMIN")
 }
 
 // hasSet reports whether any change actually sets a field
