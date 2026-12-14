@@ -18,7 +18,7 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 
 * Workloads will be defined in a config file, following a declarative approach. The controller will then reconcile the actual state and apply the desired state.
 * Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
-* `Resources` that have been already set by an user can be overwritten by specificing it in the config.
+* `Resources` that have been already set by a user can be overwritten by specifying it in the config.
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
 
 ### Isolator
@@ -61,6 +61,12 @@ Values that will be applied for `resources`:
 * Some `securityContext` fields can prevent new pods from starting.
 * CPU limits are not set since it can cause latency because of CPU throttling.
 * Default values may not be suitable for all workloads.
+
+#### Undo
+
+Undo isn't developed yet, but the idea is the following: the current state is stored inside a `previous-state` annotation. This annotation is then used by the controller to revert the changes it has done. The implementation is similar to Harden: iterate over the previous state and apply those values instead.
+
+The annotation will be written before `Update` is called, and only if it doesn't exist already, so the Harden itself doesn't overwrite the original state.
 
 ## Deploy
 
