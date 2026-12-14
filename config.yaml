@@ -26,3 +26,9 @@ harden:
     namespace: lumen
     kind: Deployment
     name: api
+- name: harden-quarry-ledger
+  dryRun: true
+  target:
+    namespace: quarry
+    kind: Deployment
+    name: ledger

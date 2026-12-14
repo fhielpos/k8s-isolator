@@ -69,3 +69,28 @@ spec:
             done
             sleep 5
           done
+---
+# Hardening target: no resources and a mostly empty securityContext, so the
+# hardener has fields to set. allowPrivilegeEscalation is set on purpose to
+# show that existing values are kept.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ledger
+  namespace: quarry
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: ledger}
+  template:
+    metadata:
+      labels: {app: ledger}
+    spec:
+      containers:
+      - name: ledger
+        image: hashicorp/http-echo:1.0.0
+        args: ["-text=hello from ledger", "-listen=:5678"]
+        ports:
+        - containerPort: 5678
+        securityContext:
+          allowPrivilegeEscalation: false
