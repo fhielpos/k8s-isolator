@@ -1,8 +1,8 @@
 # k8s-isolator
 
-## What this tool does
+## What this controller does
 
-`k8s-isolator` is a small Kubernetes tool that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows users to harden Deployments by adding missing `securityContext` fields to both the pod and its containers, as well as adding missing `requests` and `limits`.
+`k8s-isolator` is a small Kubernetes controller that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows users to harden Deployments by adding missing `securityContext` fields to both the pod and its containers, as well as adding missing `requests` and `limits`.
 
 **Note:** Modifying the `securityContext` of a Deployment's pod template rotates its pods, and some fields, such as `runAsNonRoot` or `readOnlyRootFilesystem`, can prevent new pods from starting.
 
@@ -16,7 +16,7 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 
 ### Decisions
 
-* Workloads will be defined in a config file, following a declarative approach. The controllers will then reconcile the actual state and apply the desired state.
+* Workloads will be defined in a config file, following a declarative approach. The controller will then reconcile the actual state and apply the desired state.
 * Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
 
@@ -79,7 +79,7 @@ TODO: Helm chart
 
 ### Config
 
-The operator reads a config file with the following format:
+The controller reads a config file with the following format:
 
 ```yaml
 isolate:
@@ -101,7 +101,7 @@ harden:
       kind: Deployment
       namespace: shop
     resources:
-      requests: {cpu: 100m, memory: 128Mi}
+      requests: {cpu: 100m, memory: 128Mi}  # Overrides the controller's defaults
       limits: {memory: 256Mi}
 ```
 
