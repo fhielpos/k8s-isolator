@@ -56,6 +56,7 @@ Values that will be applied for `resources`:
 | `limits.cpu` | Not set | CPU limits can cause throttling, so it has been excluded |
 
 **Limitations**:
+* Only Deployments are currently supported.
 * Patching the Deployment pod template spec will rotate pods.
 * Some `securityContext` fields can prevent new pods from starting.
 * CPU limits are not set since it can cause latency because of CPU throttling.
