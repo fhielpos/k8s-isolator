@@ -2,27 +2,27 @@
 
 ## What this tool does
 
-`k8s-isolator` is a small Kubernetes tool that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows user to harden Deployments by adding missing `securityContext` fields to both Pod and Containers, as well as adding missing `Requests` and `Limits`.
+`k8s-isolator` is a small Kubernetes tool that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows users to harden Deployments by adding missing `securityContext` fields to both the pod and its containers, as well as adding missing `requests` and `limits`.
 
-**Notes:** Modifiying the `securityContext` of a Deployment pod template spec involves rotating pods and some fields, such as `runAsNonRoot` or `readOnlyFileSystem` can prevent new pods from starting.
+**Note:** Modifying the `securityContext` of a Deployment's pod template rotates its pods, and some fields, such as `runAsNonRoot` or `readOnlyRootFilesystem`, can prevent new pods from starting.
 
 ## Starting point
 
 I will try to keep this as basic as possible and only use `client-go` instead of `kubebuilder` or other frameworks.
 
-Will use Kind with the default CNI, meaning I will mostly focus on using the vanilla NetworkPolicies. This brings some limitations since NetworkPolicies can only `Allow` traffic and not directly `Deny` it.
+I will use kind with the default CNI, meaning I will mostly focus on using the vanilla NetworkPolicies. This brings some limitations since NetworkPolicies can only `Allow` traffic and not directly `Deny` it.
 
 ## Design
 
 ### Decisions
 
-* Workloads will be defined in a config file, following a declarative approach. Controllers then will reconcile actual status and apply the desired state.
-* Already set `securityContext` fields won't be overwritten, we will let users keep their current settings. These are reported as `keep`.
+* Workloads will be defined in a config file, following a declarative approach. The controllers will then reconcile the actual state and apply the desired state.
+* Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
 
 ### Isolator
 
-Isolator will first check both of the affected namespaces and look for NetworkPolicies, if there aren't any, we will create the necessary isolating NetworkPolicies.
+Isolator will first check both of the affected namespaces and look for NetworkPolicies. If there aren't any, it will create the necessary isolating NetworkPolicies.
 
 In a next feature, we will look for already existing policies and patch them, only if an `Enforce` flag is set. This is a dangerous feature since the policies could be owned by an external resource such as a Helm release or Flux / Argo.
 
@@ -31,11 +31,34 @@ In a next feature, we will look for already existing policies and patch them, on
 
 ### Hardener
 
-Hardener will iterate over a Deployment's pod template and container `securityContext`, setting the fields that are not explicitly set to hardened defaults: `seccompProfile`, `allowPrivilegeEscalation`, `capabilities.drop`, `runAsNonRoot` and `readOnlyRootFilesystem`. It will also update the Pod's `Requests` and `Limits` if they are not set or they don't match the values set by the config.
+Hardener will iterate over a Deployment's pod template and container `securityContext`, setting the fields that are not explicitly set to hardened defaults: `seccompProfile`, `allowPrivilegeEscalation`, `capabilities.drop`, `runAsNonRoot` and `readOnlyRootFilesystem`. It will also update the containers' `requests` and `limits` if they are not set, or if they don't match the values set in the config.
+
+Values that will be applied for `securityContext`:
+
+| Field | Value | Except |
+|---|---|---|
+| `seccompProfile.type` | `RuntimeDefault` | Already set |
+| `allowPrivilegeEscalation` | `false` | Already set OR the container has `privileged: true` OR capabilities add `SYS_ADMIN` or `CAP_SYS_ADMIN` |
+| `capabilities.drop` | `ALL` | Something is already dropped |
+| `runAsNonRoot` | `true` | Already set on the container or the pod |
+| `readOnlyRootFilesystem` | `true` | Already set |
+
+Values that will be applied for `resources`:
+
+**Defaults:**
+
+| Field | Value | Except |
+|---|---|---|
+| `requests.cpu` | `50m` | Already set |
+| `requests.memory` | `64Mi` | Already set |
+| `limits.memory` | `128Mi` | Already set OR the existing request is higher than `128Mi`, since the API rejects a request higher than the limit |
+| `limits.cpu` | Not set | CPU limits can cause throttling, so it has been excluded |
 
 **Limitations**:
 * Patching the Deployment pod template spec will rotate pods.
 * Some `securityContext` fields can prevent new pods from starting.
+* CPU limits are not set since it can cause latency because of CPU throttling.
+* Default values may not be suitable for all workloads.
 
 ## Deploy
 
@@ -72,14 +95,14 @@ isolate:
         app: bar
 harden:
   - name: shop
-    dryRun: true # The controller will only print the changes to the Deployment instead of applying
+    dryRun: true # The API server validates the changes without saving them, and the result is printed
     target:
       name: shop-deployment
       kind: Deployment
       namespace: shop
     resources:
-        requests: {cpu: 50m, memory: 64Mi}  # Controller defaults
-        limits: {memory: 128Mi}             # Controller defaults
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {memory: 256Mi}
 ```
 
 ### Run
