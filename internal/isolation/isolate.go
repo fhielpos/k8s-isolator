@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/fhielpos/k8s-isolator/internal/protected"
+
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -29,6 +31,10 @@ func Isolate(ctx context.Context, c kubernetes.Interface, req Request) (Result, 
 		side string
 		w    Workload
 	}{{"a", req.A}, {"b", req.B}} {
+		if protected.IsNamespace(s.w.Namespace) {
+			return res, fmt.Errorf("%w: %s is in %s", protected.ErrNamespace, s.side, s.w.Namespace)
+		}
+
 		existing, err := discoverNetworkPolicies(ctx, c, s.w)
 		if err != nil {
 			return res, fmt.Errorf("discover policies for %s: %w", s.side, err)

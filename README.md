@@ -4,6 +4,8 @@
 
 `k8s-isolator` is a small Kubernetes controller that lets you isolate two workloads while keeping other networking capabilities by creating NetworkPolicies. It also allows users to harden Deployments by adding missing `securityContext` fields to both the pod and its containers, as well as adding missing `requests` and `limits`.
 
+The following list of namespaces can't be modified by this controller: `kube-system`, `kube-public` and `kube-node-lease`. Modifying workloads or restricting networking in these namespaces can break the whole cluster.
+
 **Note:** Modifying the `securityContext` of a Deployment's pod template rotates its pods, and some fields, such as `runAsNonRoot` or `readOnlyRootFilesystem`, can prevent new pods from starting.
 
 ## Starting point

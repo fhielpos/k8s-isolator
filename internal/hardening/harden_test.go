@@ -174,6 +174,12 @@ func TestHarden(t *testing.T) {
 			wantErr:  true,
 		},
 		{
+			name:     "Deployment in a protected namespace is refused",
+			existing: []runtime.Object{newDeployment("kube-system", name, nil, corev1.Container{Name: container})},
+			req:      Request{Name: "harden-web", Target: Target{Namespace: "kube-system", Kind: "Deployment", Name: name}},
+			wantErr:  true,
+		},
+		{
 			name:    "missing Deployment returns an error",
 			req:     Request{Name: "harden-web", Target: target},
 			wantErr: true,
