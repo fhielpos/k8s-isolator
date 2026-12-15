@@ -3,6 +3,9 @@
 # Reconcile faster so changes show up quickly during the demo
 interval: 5s
 
+# kind's default pod CIDR, so isolated workloads can still reach the internet
+podCIDR: 10.244.0.0/16
+
 config:
   isolate:
   - name: incident-141226

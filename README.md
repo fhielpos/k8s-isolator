@@ -32,7 +32,6 @@ NetworkPolicies are created first; then Prune deletes every controller-managed p
 In a next feature, we will look for already existing policies and patch them, only if an `Enforce` flag is set. This is a dangerous feature since the policies could be owned by an external resource such as a Helm release or Flux / Argo.
 
 **Limitations**:
-* The current approach also blocks traffic leaving or entering the cluster, such as egress to the internet and ingress from nodes or load balancers.
 * Prune has no `dryRun` mode: removing an entry from the config deletes its policies on the next run.
 * Two entries selecting the same pods combine as a union, since NetworkPolicies are additive: each one allows the peer the other blocks. Isolation still holds through the peer side policy, but only as long as both sides are enforced.
 * Editing an entry selector while keeping its name and namespaces doesn't update the existing NetworkPolicy, since `Create` returns `AlreadyExists`.

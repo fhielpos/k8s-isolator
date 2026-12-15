@@ -3,6 +3,7 @@ package isolation
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -126,7 +127,7 @@ func TestNewNetworkPolicy(t *testing.T) {
 	target := Workload{Namespace: "shop", Selector: map[string]string{"app": "api"}}
 	const name = "incident-123"
 
-	np := newNetworkPolicy(name, "a", source, target)
+	np := newNetworkPolicy(name, "a", source, target, "")
 
 	if np.Name != NamePrefix+name+"-a" {
 		t.Errorf("invalid NetworkPolicy name: %q, want: %q", np.Name, NamePrefix+name+"-a")
@@ -144,6 +145,47 @@ func TestNewNetworkPolicy(t *testing.T) {
 		t.Errorf("invalid podSelector: %v, want: %v", np.Spec.PodSelector.MatchLabels, source.Selector)
 	}
 
+}
+
+func TestNewNetworkPolicyExternalPeer(t *testing.T) {
+	source := Workload{Namespace: "default", Selector: map[string]string{"app": "gateway"}}
+	target := Workload{Namespace: "shop", Selector: map[string]string{"app": "api"}}
+
+	tests := []struct {
+		name    string
+		podCIDR string
+		want    *networkingv1.IPBlock
+	}{
+		{
+			name:    "no pod CIDR adds no ipBlock",
+			podCIDR: "",
+			want:    nil,
+		},
+		{
+			// The pod network is excluded so the target can't come back in through its pod IP
+			name:    "IPv4 pod CIDR allows everything outside the pod network",
+			podCIDR: "10.244.0.0/16",
+			want:    &networkingv1.IPBlock{CIDR: "0.0.0.0/0", Except: []string{"10.244.0.0/16"}},
+		},
+		{
+			name:    "IPv6 pod CIDR allows everything outside the pod network",
+			podCIDR: "fd00:10:244::/56",
+			want:    &networkingv1.IPBlock{CIDR: "::/0", Except: []string{"fd00:10:244::/56"}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			np := newNetworkPolicy("incident-123", "a", source, target, tc.podCIDR)
+
+			if got := ipBlock(np.Spec.Ingress[0].From); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ingress ipBlock = %+v, want %+v", got, tc.want)
+			}
+			if got := ipBlock(np.Spec.Egress[0].To); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("egress ipBlock = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestPrune(t *testing.T) {
@@ -293,7 +335,7 @@ func TestIsolate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := fake.NewClientset()
 
-			_, err := Isolate(t.Context(), c, tc.req)
+			_, err := Isolate(t.Context(), c, tc.req, "")
 			if !errors.Is(err, protected.ErrNamespace) {
 				t.Fatalf("Isolate() error = %v, want %v", err, protected.ErrNamespace)
 			}
@@ -305,6 +347,16 @@ func TestIsolate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ipBlock returns the first ipBlock found in peers, or nil
+func ipBlock(peers []networkingv1.NetworkPolicyPeer) *networkingv1.IPBlock {
+	for _, p := range peers {
+		if p.IPBlock != nil {
+			return p.IPBlock
+		}
+	}
+	return nil
 }
 
 func createNetworkPolicy(namespace, name string, lbls map[string]string) *networkingv1.NetworkPolicy {

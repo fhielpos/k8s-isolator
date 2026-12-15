@@ -23,7 +23,15 @@ spec:
       - name: k8s-isolator
         image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        args: ["-f", "/etc/k8s-isolator/config.yaml", "-interval", {{ .Values.interval | quote }}]
+        args:
+        - -f
+        - /etc/k8s-isolator/config.yaml
+        - -interval
+        - {{ .Values.interval | quote }}
+        {{- with .Values.podCIDR }}
+        - -pod-cidr
+        - {{ . | quote }}
+        {{- end }}
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
         securityContext:
