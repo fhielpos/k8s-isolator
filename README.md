@@ -75,18 +75,48 @@ The annotation will be written before `Update` is called, and only if it doesn't
 
 ## Deploy
 
-### Kind setup
+### Quick start on kind
 
 ```bash
-# Create cluster
-kind create cluster --name tyk
-# Apply test workloads
-kubectl apply -f manifests/
+# Creates a kind cluster, deploys the demo workloads and installs the controller
+make all
 ```
 
-TODO: Dockerfile
+See [Demo](#demo) for what to do next, and `make teardown` to delete the cluster.
 
-TODO: Helm chart
+### Image
+
+Every merge to `main` builds and pushes a multi-arch image (`linux/amd64`, `linux/arm64`) to `ghcr.io/fhielpos/k8s-isolator`, tagged `latest` and `sha-<commit>`. The image is distroless, static and runs as a non-root numeric user (`65532`).
+
+To build and use a local image instead:
+
+```bash
+docker build -t k8s-isolator:dev .
+kind load docker-image k8s-isolator:dev --name tyk-demo
+# then add to helm: --set image.repository=k8s-isolator --set image.tag=dev
+```
+
+### Helm chart
+
+The chart in `deploy/helm` installs a ServiceAccount, a ClusterRole and its binding, a ConfigMap with the controller config, and a single-replica Deployment.
+
+```bash
+helm upgrade --install k8s-isolator deploy/helm -n k8s-isolator --create-namespace -f my-values.yaml
+```
+
+| Value | Default | Description |
+|---|---|---|
+| `image.repository` | `ghcr.io/fhielpos/k8s-isolator` | Controller image |
+| `image.tag` | `latest` | Image tag |
+| `interval` | `30s` | Time between reconciles |
+| `resources` | `50m` / `64Mi` requests, `128Mi` memory limit | Controller resources |
+| `config` | `isolate: []`, `harden: []` | Controller config, same format as [Config](#config) |
+
+**Notes:**
+* The config is declarative: installing with the default (empty) `config` deletes every NetworkPolicy managed by the controller. Always pass your own values, such as `demo/values.yaml`.
+* Changes to `config` are applied without restarting the pod, once kubelet refreshes the ConfigMap (up to about a minute).
+* The ClusterRole only grants what the controller calls: `list`, `create` and `delete` on NetworkPolicies, `list` on Pods, and `get` and `update` on Deployments. It is cluster-wide because entries can target any namespace.
+* The Deployment runs one replica with the `Recreate` strategy: there is no leader election, so two controllers must never run at the same time.
 
 ## Usage
 
@@ -121,7 +151,128 @@ harden:
 ### Run
 
 ```bash
-go run ./cmd/isolator -f config.yaml
+go build -o bin/isolator ./cmd/isolator
+./bin/isolator -f config.yaml -interval 30s
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `-f` | `config.yaml` | Config file |
+| `-interval` | `30s` | Time between reconciles |
+
+The controller reconciles right away and then on every interval until it is stopped with Ctrl-C. It uses the current context of `~/.kube/config`, so check it points to the right cluster before running it.
+
+## Demo
+
+The demo runs on a dedicated kind cluster, `tyk-demo`, with the workloads from `demo/manifests/`. `lumen/courier` calls the `api` Service in `quarry`, `nettle` and `orbit` every 5 seconds and logs `OK` or `FAIL`, so it shows the effect of every change. `orbit/relay-egress` is a user-created NetworkPolicy the controller must never touch.
+
+Each scenario is a values file layered on top of `demo/values.yaml`. Changes reach the controller when kubelet refreshes the ConfigMap, which can take up to a minute.
+
+### Setup
+
+```bash
+# Creates the cluster, deploys the workloads and installs the controller from ghcr.io
+make all
+```
+
+Keep the traffic logs open in a second terminal:
+
+```bash
+kubectl --context kind-tyk-demo -n lumen logs -f deploy/courier
+```
+
+Before any change, every call succeeds:
+
+```
+lumen/courier -> quarry OK: hello from quarry
+lumen/courier -> nettle OK: hello from nettle
+lumen/courier -> orbit OK: hello from orbit
+```
+
+### Isolate lumen/courier from orbit/api
+
+```bash
+helm --kube-context kind-tyk-demo upgrade k8s-isolator deploy/helm -n k8s-isolator \
+  -f demo/values.yaml -f demo/scenarios/isolate.yaml
+kubectl --context kind-tyk-demo get networkpolicy -A
+```
+
+The controller creates one NetworkPolicy per side:
+
+```
+NAMESPACE   NAME                        POD-SELECTOR
+lumen       isolate-incident-140926-a   app=courier
+lumen       isolate-incident-141226-a   app=api
+nettle      isolate-incident-141226-b   app=api
+orbit       isolate-incident-140926-b   app=api
+orbit       relay-egress                app=relay
+```
+
+Only the isolated pair is blocked; the rest of courier's traffic keeps working:
+
+```
+lumen/courier -> quarry OK: hello from quarry
+lumen/courier -> nettle OK: hello from nettle
+lumen/courier -> orbit FAIL
+```
+
+### Turn the isolation off
+
+Removing the entry from the config is enough: Prune deletes the policies the controller no longer needs.
+
+```bash
+helm --kube-context kind-tyk-demo upgrade k8s-isolator deploy/helm -n k8s-isolator -f demo/values.yaml
+kubectl --context kind-tyk-demo get networkpolicy -A
+```
+
+The `incident-140926` policies are gone, `relay-egress` is untouched, and `orbit` is back to `OK`.
+
+### Harden quarry/ledger
+
+`demo/values.yaml` already runs `harden-quarry-ledger` as a dry run, so the preview is in the controller logs:
+
+```bash
+# Prints the latest result block for harden-quarry-ledger
+kubectl --context kind-tyk-demo -n k8s-isolator logs deploy/k8s-isolator --since=6s \
+  | sed -n '/^---$/h; /^---$/!H; /^name: harden-quarry-ledger$/{g;p;q;}'
+```
+
+```yaml
+---
+changes:
+- action: set
+  field: seccompProfile
+  value: RuntimeDefault
+- action: keep
+  container: ledger
+  field: allowPrivilegeEscalation
+  value: "false"
+- action: set
+  container: ledger
+  field: capabilities.drop
+  value: '[ALL]'
+...
+dryRun: true
+name: harden-quarry-ledger
+```
+
+Apply it by setting `dryRun: false`:
+
+```bash
+helm --kube-context kind-tyk-demo upgrade k8s-isolator deploy/helm -n k8s-isolator \
+  -f demo/values.yaml -f demo/scenarios/harden.yaml
+kubectl --context kind-tyk-demo -n quarry rollout status deploy/ledger
+kubectl --context kind-tyk-demo -n quarry get deploy ledger -o jsonpath='{.spec.template.spec.containers[0].securityContext}'
+```
+
+```json
+{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsNonRoot":true}
+```
+
+### Cleanup
+
+```bash
+make teardown
 ```
 
 ## Tests

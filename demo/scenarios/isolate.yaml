@@ -1,0 +1,34 @@
+# Adds the lumen/courier <-> orbit/api isolation on top of demo/values.yaml.
+# Helm replaces lists, so the whole isolate list is repeated here.
+config:
+  isolate:
+  - name: incident-141226
+    dryRun: false
+    a:
+      namespace: lumen
+      selector:
+        app: api
+    b:
+      namespace: nettle
+      selector:
+        app: api
+  - name: miner-restriction
+    dryRun: true
+    a:
+      namespace: orbit
+      selector:
+        app: api
+    b:
+      namespace: quarry
+      selector:
+        app: miner
+  - name: incident-140926
+    dryRun: false
+    a:
+      namespace: lumen
+      selector:
+        app: courier
+    b:
+      namespace: orbit
+      selector:
+        app: api
