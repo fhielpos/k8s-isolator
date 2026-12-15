@@ -23,7 +23,7 @@ var ErrExistingPolicy = errors.New("workload is already selected by a NetworkPol
 // isolate blocks all traffic between Workloads A and B
 // by creating one NetworkPolicy per side in each namespace.
 // If DryRun is enabled, the NetworkPolicies are just printed to stdout
-func Isolate(ctx context.Context, c kubernetes.Interface, req Request) (Result, error) {
+func Isolate(ctx context.Context, c kubernetes.Interface, req Request, podCIDR string) (Result, error) {
 	res := Result{Name: req.Name, DryRun: req.DryRun}
 
 	// Check both sides before creating anything: all or nothing.
@@ -49,7 +49,7 @@ func Isolate(ctx context.Context, c kubernetes.Interface, req Request) (Result, 
 		createOpts.DryRun = []string{metav1.DryRunAll}
 	}
 
-	for _, netpol := range planIsolation(req) {
+	for _, netpol := range planIsolation(req, podCIDR) {
 		created, err := c.NetworkingV1().NetworkPolicies(netpol.Namespace).Create(ctx, netpol, createOpts)
 		if apierrors.IsAlreadyExists(err) {
 			continue
@@ -80,17 +80,21 @@ func policyNames(pols []networkingv1.NetworkPolicy) string {
 // planIsolation returns the resulting NetworkPolicies after comparing any
 // already existing ones
 // TODO: check already existing NetworkPolicies
-func planIsolation(req Request) []*networkingv1.NetworkPolicy {
+func planIsolation(req Request, podCIDR string) []*networkingv1.NetworkPolicy {
 	return []*networkingv1.NetworkPolicy{
-		newNetworkPolicy(req.Name, "a", req.A, req.B),
-		newNetworkPolicy(req.Name, "b", req.B, req.A),
+		newNetworkPolicy(req.Name, "a", req.A, req.B, podCIDR),
+		newNetworkPolicy(req.Name, "b", req.B, req.A, podCIDR),
 	}
 }
 
 // newNetworkPolicy returns a NetworkPolicy where every target is allowed except
 // the pods from `target`
-func newNetworkPolicy(name, side string, source, target Workload) *networkingv1.NetworkPolicy {
+// If podCIDR is set, traffic to and from outside the cluster is allowed too.
+func newNetworkPolicy(name, side string, source, target Workload, podCIDR string) *networkingv1.NetworkPolicy {
 	peers := peersExcept(target)
+	if podCIDR != "" {
+		peers = append(peers, externalPeer(podCIDR))
+	}
 
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
@@ -153,6 +157,19 @@ func peersExcept(target Workload) []networkingv1.NetworkPolicyPeer {
 	return peers
 }
 
+// externalPeer returns a peer that matches every IP outside the pod network, such
+// as the internet, nodes and load balancers. The pod network is excluded because
+// some CNIs also match pod IPs with ipBlock, which would let the target back in.
+func externalPeer(podCIDR string) networkingv1.NetworkPolicyPeer {
+	all := "0.0.0.0/0"
+	if strings.Contains(podCIDR, ":") {
+		all = "::/0"
+	}
+	return networkingv1.NetworkPolicyPeer{
+		IPBlock: &networkingv1.IPBlock{CIDR: all, Except: []string{podCIDR}},
+	}
+}
+
 // Prune deletes the NetworkPolicies managed by the controller that no Request in
 // reqs would create. NetworkPolicies without the managed-by label are never touched.
 func Prune(ctx context.Context, c kubernetes.Interface, reqs []Request) (Result, error) {
@@ -162,7 +179,7 @@ func Prune(ctx context.Context, c kubernetes.Interface, reqs []Request) (Result,
 
 	// Plan for all isolations so we know what to keep
 	for _, req := range reqs {
-		for _, np := range planIsolation(req) {
+		for _, np := range planIsolation(req, "") {
 			keep[types.NamespacedName{Namespace: np.Namespace, Name: np.Name}] = struct{}{}
 		}
 	}

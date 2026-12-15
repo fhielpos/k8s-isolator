@@ -6,6 +6,10 @@ image:
 # Time between reconciles
 interval: 30s
 
+# Cluster pod CIDR. When set, isolated workloads keep traffic to and from outside
+# the cluster (internet, nodes, load balancers). Empty blocks it.
+podCIDR: ""
+
 resources:
   requests:
     cpu: 50m

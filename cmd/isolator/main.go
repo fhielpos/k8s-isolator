@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -21,12 +22,20 @@ import (
 
 func main() {
 	configFile := flag.String("f", "config.yaml", "config file (YAML)")
-	interval := flag.Duration("interval", 30*time.Second, "time between reconciles in seconds")
+	interval := flag.Duration("interval", 30*time.Second, "time between reconciles, such as 30s or 1m")
+	podCIDR := flag.String("pod-cidr", "", "cluster pod CIDR, such as 10.244.0.0/16; when set, isolated workloads keep traffic to and from outside the cluster")
 	flag.Parse()
 
 	if *interval <= 0 {
 		slog.Error("interval must be greater than 0", "interval", *interval)
 		os.Exit(1)
+	}
+
+	if *podCIDR != "" {
+		if _, _, err := net.ParseCIDR(*podCIDR); err != nil {
+			slog.Error("invalid pod CIDR", "podCIDR", *podCIDR, "err", err)
+			os.Exit(1)
+		}
 	}
 
 	c, err := client.NewClient()
@@ -45,7 +54,7 @@ func main() {
 	for {
 		// A failed reconcile is logged and retried on the next tick, so a bad
 		// config doesn't crash the pod.
-		if err := run(ctx, c, *configFile); err != nil {
+		if err := run(ctx, c, *configFile, *podCIDR); err != nil {
 			slog.Error("reconcile failed", "err", err)
 		}
 
@@ -60,7 +69,7 @@ func main() {
 
 // run reads the config and reconciles it once. The config is read on every
 // run so changes, such as an updated ConfigMap, are picked up without a restart.
-func run(ctx context.Context, c kubernetes.Interface, file string) error {
+func run(ctx context.Context, c kubernetes.Interface, file, podCIDR string) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("reading config: %w", err)
@@ -72,7 +81,7 @@ func run(ctx context.Context, c kubernetes.Interface, file string) error {
 	}
 
 	for _, req := range cfg.Isolate {
-		res, err := isolation.Isolate(ctx, c, req)
+		res, err := isolation.Isolate(ctx, c, req, podCIDR)
 		if err != nil {
 			slog.Error("isolation failed", "name", req.Name, "err", err)
 			continue
