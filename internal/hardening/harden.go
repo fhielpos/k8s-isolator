@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/fhielpos/k8s-isolator/internal/protected"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,6 +23,10 @@ func Harden(ctx context.Context, c kubernetes.Interface, req Request) (Result, e
 	// Validate target Kind since only Deployment is supported for now
 	if req.Target.Kind != "Deployment" {
 		return res, fmt.Errorf("target kind %q is not supported yet, please use Deployment", req.Target.Kind)
+	}
+
+	if protected.IsNamespace(req.Target.Namespace) {
+		return res, fmt.Errorf("%w: %s", protected.ErrNamespace, req.Target.Namespace)
 	}
 
 	orig, err := c.AppsV1().Deployments(req.Target.Namespace).Get(ctx, req.Target.Name, metav1.GetOptions{})

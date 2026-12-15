@@ -1,6 +1,7 @@
 package isolation
 
 import (
+	"errors"
 	"maps"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/fhielpos/k8s-isolator/internal/protected"
 )
 
 func TestPeersExcept(t *testing.T) {
@@ -265,6 +268,43 @@ func TestPrune(t *testing.T) {
 		})
 	}
 
+}
+
+func TestIsolate(t *testing.T) {
+	app := Workload{Namespace: "default", Selector: map[string]string{"app": "api"}}
+	dns := Workload{Namespace: "kube-system", Selector: map[string]string{"k8s-app": "kube-dns"}}
+
+	tests := []struct {
+		name string
+		req  Request
+	}{
+		{
+			name: "workload a in a protected namespace is refused",
+			req:  Request{Name: "incident-123", A: dns, B: app},
+		},
+		{
+			// Side b would get its own NetworkPolicy in kube-system and could cut DNS
+			name: "workload b in a protected namespace is refused",
+			req:  Request{Name: "incident-123", A: app, B: dns},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fake.NewClientset()
+
+			_, err := Isolate(t.Context(), c, tc.req)
+			if !errors.Is(err, protected.ErrNamespace) {
+				t.Fatalf("Isolate() error = %v, want %v", err, protected.ErrNamespace)
+			}
+
+			for _, a := range c.Actions() {
+				if a.GetVerb() == "create" {
+					t.Errorf("unexpected create of %s in %s", a.GetResource().Resource, a.GetNamespace())
+				}
+			}
+		})
+	}
 }
 
 func createNetworkPolicy(namespace, name string, lbls map[string]string) *networkingv1.NetworkPolicy {
