@@ -22,7 +22,7 @@ import (
 
 func main() {
 	configFile := flag.String("f", "config.yaml", "config file (YAML)")
-	interval := flag.Duration("interval", 30*time.Second, "time between reconciles in seconds")
+	interval := flag.Duration("interval", 30*time.Second, "time between reconciles, such as 30s or 1m")
 	podCIDR := flag.String("pod-cidr", "", "cluster pod CIDR, such as 10.244.0.0/16; when set, isolated workloads keep traffic to and from outside the cluster")
 	flag.Parse()
 

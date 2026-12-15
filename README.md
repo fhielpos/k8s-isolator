@@ -22,6 +22,7 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 * Already set `securityContext` fields won't be overwritten; users keep their current settings. These are reported as `keep`.
 * `Resources` that have been already set by a user can be overwritten by specifying it in the config.
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
+* Isolated workloads keep traffic to and from outside the cluster (internet, nodes, load balancers) when the pod CIDR is set: an `ipBlock` peer allows `0.0.0.0/0` except the pod CIDR. The pod network is excluded because some CNIs also match pod IPs with `ipBlock`, which would let the isolated peer back in. Without it, that traffic is blocked too.
 
 ### Isolator
 
@@ -110,6 +111,7 @@ helm upgrade --install k8s-isolator deploy/helm -n k8s-isolator --create-namespa
 | `image.repository` | `ghcr.io/fhielpos/k8s-isolator` | Controller image |
 | `image.tag` | `latest` | Image tag |
 | `interval` | `30s` | Time between reconciles |
+| `podCIDR` | `""` | Cluster pod CIDR, passed as `-pod-cidr`. Empty blocks traffic to and from outside the cluster for isolated workloads |
 | `resources` | `50m` / `64Mi` requests, `128Mi` memory limit | Controller resources |
 | `config` | `isolate: []`, `harden: []` | Controller config, same format as [Config](#config) |
 
@@ -160,6 +162,7 @@ go build -o bin/isolator ./cmd/isolator
 |---|---|---|
 | `-f` | `config.yaml` | Config file |
 | `-interval` | `30s` | Time between reconciles |
+| `-pod-cidr` | `""` | Cluster pod CIDR, such as `10.244.0.0/16` on kind. When set, isolated workloads keep traffic to and from outside the cluster |
 
 The controller reconciles right away and then on every interval until it is stopped with Ctrl-C. It uses the current context of `~/.kube/config`, so check it points to the right cluster before running it.
 
