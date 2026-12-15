@@ -1,0 +1,16 @@
+# Applies the quarry/ledger hardening on top of demo/values.yaml.
+# Helm replaces lists, so the whole harden list is repeated here.
+config:
+  harden:
+  - name: harden-lumen-api
+    dryRun: true
+    target:
+      namespace: lumen
+      kind: Deployment
+      name: api
+  - name: harden-quarry-ledger
+    dryRun: false
+    target:
+      namespace: quarry
+      kind: Deployment
+      name: ledger

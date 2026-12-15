@@ -1,4 +1,8 @@
-# Test values for demo porpuses
+# Test values for demo purposes
+
+# Reconcile faster so changes show up quickly during the demo
+interval: 5s
+
 config:
   isolate:
   - name: incident-141226
@@ -21,16 +25,6 @@ config:
       namespace: quarry
       selector:
         app: miner
-  - name: incident-140926
-    dryRun: false
-    a:
-      namespace: lumen
-      selector:
-        app: courier
-    b:
-      namespace: orbit
-      selector:
-        app: api
   harden:
   - name: harden-lumen-api
     dryRun: true
