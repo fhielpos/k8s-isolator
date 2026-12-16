@@ -193,6 +193,17 @@ func hardenResources(cs []corev1.Container, want corev1.ResourceRequirements, ov
 				changes = append(changes, Change{Container: ctr.Name, Field: field, Action: ActionKeep, Value: existing.String()})
 				continue
 			}
+			// The API rejects a request higher than the limit, so compare with
+			// the limit the container will end up with: the config's one if it
+			// will be set below, otherwise the existing one.
+			limit, hasLimit := ctr.Resources.Limits[name]
+			if l, ok := want.Limits[name]; ok && (!hasLimit || override) {
+				limit, hasLimit = l, true
+			}
+			if hasLimit && q.Cmp(limit) > 0 {
+				changes = append(changes, Change{Container: ctr.Name, Field: field, Action: ActionSkip, Value: fmt.Sprintf("request %s is above limit %s", q.String(), limit.String())})
+				continue
+			}
 			ctr.Resources.Requests[name] = q
 			changes = append(changes, Change{Container: ctr.Name, Field: field, Action: ActionSet, Value: setValue(q, existing, ok)})
 		}

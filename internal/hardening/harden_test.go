@@ -159,6 +159,43 @@ func TestHarden(t *testing.T) {
 			wantUpdate: true,
 		},
 		{
+			// Setting 100m with a 50m limit would make the API reject the Update.
+			name: "config request above the existing limit skips the request",
+			existing: []runtime.Object{newDeployment(namespace, name, nil, corev1.Container{
+				Name: container,
+				Resources: corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("5m")},
+					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m")},
+				},
+			})},
+			req: Request{Name: "harden-web", Target: target, Resources: &corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
+			}},
+			wantActions: map[string]Action{
+				"app.resources.requests.cpu": ActionSkip,
+			},
+			wantUpdate: true,
+		},
+		{
+			name: "config request above the existing limit is set when the config raises the limit",
+			existing: []runtime.Object{newDeployment(namespace, name, nil, corev1.Container{
+				Name: container,
+				Resources: corev1.ResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("5m")},
+					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m")},
+				},
+			})},
+			req: Request{Name: "harden-web", Target: target, Resources: &corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")},
+				Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("200m")},
+			}},
+			wantActions: map[string]Action{
+				"app.resources.requests.cpu": ActionSet,
+				"app.resources.limits.cpu":   ActionSet,
+			},
+			wantUpdate: true,
+		},
+		{
 			name:     "dry run sends the update with DryRun",
 			existing: []runtime.Object{newDeployment(namespace, name, nil, corev1.Container{Name: container})},
 			req:      Request{Name: "harden-web", DryRun: true, Target: target},
