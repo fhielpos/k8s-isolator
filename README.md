@@ -24,6 +24,9 @@ I will use kind with the default CNI, meaning I will mostly focus on using the v
 * Isolation targets workloads by label, to restrict traffic between services, but hardening needs a specific Deployment since it modifies the target and restarts its pods.
 * Isolated workloads keep traffic to and from outside the cluster (internet, nodes, load balancers) when the pod CIDR is set: an `ipBlock` peer allows `0.0.0.0/0` except the pod CIDR. The pod network is excluded because some CNIs also match pod IPs with `ipBlock`, which would let the isolated peer back in. Without it, that traffic is blocked too.
 
+**Limitations**:
+* Logs are noisy: they are the only way to display `dryRun` results, and every result is printed again on each reconcile interval.
+
 ### Isolator
 
 Isolator will first check both of the affected namespaces and look for NetworkPolicies not managed by the controller that target the configured workloads. If there aren't any, it will create the necessary isolating NetworkPolicies in both namespaces.
@@ -35,7 +38,9 @@ In a next feature, we will look for already existing policies and patch them, on
 **Limitations**:
 * Prune has no `dryRun` mode: removing an entry from the config deletes its policies on the next run.
 * Two entries selecting the same pods combine as a union, since NetworkPolicies are additive: each one allows the peer the other blocks. Isolation still holds through the peer side policy, but only as long as both sides are enforced.
+* NetworkPolicies target Pods by their labels, an unlabeled pod would continue to have traffic allowed.
 * Editing an entry selector while keeping its name and namespaces doesn't update the existing NetworkPolicy, since `Create` returns `AlreadyExists`.
+* The pod CIDR used in the `ipBlock` is never verified against the cluster inside the controller, so it could be wrongly set by a user. If it's wrong or too narrow, pods outside it fall under the `ipBlock` peer, and on CNIs that match pod IPs with `ipBlock` the isolated peer gets through.
 
 ### Hardener
 
@@ -64,7 +69,7 @@ Values that will be applied for `resources`:
 
 **Limitations**:
 * Only Deployments are currently supported.
-* Patching the Deployment pod template spec will rotate pods.
+* Updating the Deployment pod template rotates its pods.
 * Some `securityContext` fields can prevent new pods from starting.
 * CPU limits are not set since it can cause latency because of CPU throttling.
 * Default values may not be suitable for all workloads.
@@ -76,6 +81,15 @@ Undo isn't developed yet, but the idea is the following: the current state is st
 The annotation will be written before `Update` is called, and only if it doesn't exist already, so running Harden again doesn't overwrite the original state.
 
 ## Deploy
+
+### Prerequisites
+
+- `Kind`
+- `Docker`
+- `Kubectl`
+- `Helm`
+- `Make`
+- `Golang 1.27` (only to run `go test ./...` or build the binary yourself)
 
 ### Quick start on kind
 
@@ -284,3 +298,32 @@ make teardown
 ```bash
 go test ./... -v
 ```
+
+**Note:** The fake client ignores `DryRun`, so dry runs are only checked on kind, by hand with the demo.
+
+## What I'd do with more time
+
+* Undo feature:
+  - Store the original state in an annotation and use it to revert the changes made by the controller.
+  - Same feature can be used for Isolation when a workload already has an existing NetworkPolicy that selects it.
+* Custom Resource Definitions:
+  - `DryRuns` are only printed on the controller logs, `Isolate` and `Harden` CRDs would provide a better interface to display changes before they are applied.
+  - A CRD also allows us to set a `status`, which can provide information about why an `Isolation` or `Harden` config wasn't applied.
+* Handle overlapping policies:
+  - Merge multiple isolations that target the same workloads into one NetworkPolicy. A CRD would also make this easier.
+* Update isolations when an entry changes:
+  - Editing an entry's selector doesn't update its NetworkPolicies, since `Create` returns `AlreadyExists`. Server-Side Apply would keep them in sync with the config.
+* Metrics:
+  - Would publish a series of metrics such as:
+    - `k8s_isolator_errors_total`
+    - `k8s_isolator_active_isolations`
+    - `k8s_isolator_networkpolicies_created`
+    - `k8s_isolator_networkpolicies_deleted`
+    - `k8s_isolator_hardened_workloads`
+* Better Config sync and reconcile loops:
+  - Use a framework such as `kubebuilder` to reconcile on changes through watches instead of a fixed time loop.
+  - Until then, a ConfigMap checksum annotation on the Deployment would restart the controller on config changes, instead of waiting up to ~1 min for the kubelet sync. I didn't add it to prevent the pod from being restarted and losing the live log stream.
+* Integration tests in a real cluster:
+  - Use Chainsaw to create custom workloads on a live cluster and assert the outputs.
+* Running `go test` in GitHub Actions:
+  - Before merging into main there should be a required check with `go test ./...` in it. Right now this is being run manually.
